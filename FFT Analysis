@@ -1,0 +1,96 @@
+import os
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from scipy.fft import rfft, rfftfreq
+from scipy.signal import hilbert
+from kaggle.api.kaggle_api_extended import KaggleApi
+
+api = KaggleApi()
+api.authenticate()
+
+DATASET = 'brjapon/gearbox-fault-diagnosis'
+DEST_PATH = 'gearbox_data'
+
+if not os.path.exists(DEST_PATH):
+    os.makedirs(DEST_PATH, exist_ok=True)
+    api.dataset_download_files(DATASET, path=DEST_PATH, unzip=True)
+
+
+all_files = []
+for root, _, files in os.walk(DEST_PATH):
+    for f in files:
+        if f.endswith('.csv'):
+            all_files.append(os.path.join(root, f))
+
+# Pick one healthy and one faulty file
+healthy_file = next(f for f in all_files if 'normal' in f.lower() or 'healthy' in f.lower())
+faulty_file  = next(f for f in all_files if 'fault' in f.lower() or 'broken' in f.lower())
+
+print("✅ Healthy file:", healthy_file)
+print("✅ Faulty file :", faulty_file)
+
+
+df_h = pd.read_csv(healthy_file)
+df_f = pd.read_csv(faulty_file)
+
+# Use first or second column as signal
+signal_h = df_h.iloc[:, 1].values if df_h.shape[1] > 1 else df_h.iloc[:, 0].values
+signal_f = df_f.iloc[:, 1].values if df_f.shape[1] > 1 else df_f.iloc[:, 0].values
+
+fs = 10000  # Sampling frequency (Hz)
+
+
+def compute_fft(signal, fs):
+    N = len(signal)
+    signal = signal - np.mean(signal)      # Remove DC
+    yf = np.abs(rfft(signal)) / (N / 2)    # Amplitude spectrum
+    xf = rfftfreq(N, 1 / fs)
+    return xf, yf
+
+
+xf_h, yf_h = compute_fft(signal_h, fs)
+xf_f, yf_f = compute_fft(signal_f, fs)
+
+plt.figure(figsize=(10,5))
+plt.plot(xf_h, yf_h, label='Healthy')
+plt.plot(xf_f, yf_f, label='Faulty', alpha=0.7)
+plt.xlim(0, 1000)
+plt.xlabel("Frequency (Hz)")
+plt.ylabel("Amplitude")
+plt.title("FFT Spectrum — Healthy vs Faulty Gearbox")
+plt.legend()
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+
+
+# Apply Hilbert Transform to faulty signal
+analytic_signal = hilbert(signal_f)
+envelope = np.abs(analytic_signal)
+
+# Compute FFT of envelope (reveals fault repetition frequency)
+xf_env, yf_env = compute_fft(envelope, fs)
+
+
+plt.figure(figsize=(10,5))
+plt.plot(xf_env, yf_env, color='r')
+plt.xlim(0, 500)
+plt.xlabel("Frequency (Hz)")
+plt.ylabel("Amplitude")
+plt.title("Envelope Spectrum — Fault Repetition Frequency")
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+
+
+plt.figure(figsize=(10,4))
+plt.plot(signal_f[:2000], label='Faulty Signal', alpha=0.7)
+plt.plot(envelope[:2000], label='Envelope (Detected Impacts)', color='r')
+plt.title("Envelope Detection — Time Domain (First 2000 Samples)")
+plt.xlabel("Samples")
+plt.ylabel("Amplitude")
+plt.legend()
+plt.grid(True)
+plt.tight_layout()
+plt.show()
